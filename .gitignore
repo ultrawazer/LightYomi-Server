@@ -1,0 +1,27 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+
+# Data (runtime)
+data/
+storage/
+
+# Environment
+.env
+.env.local
+.env.production
+
+# IDE
+.vscode/
+.idea/
+
+# Debug
+debug_*.js
+debug_*.txt
+*.log
+
+# OS
+.DS_Store
+Thumbs.db

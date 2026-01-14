@@ -1,0 +1,139 @@
+{
+    "compilerOptions": {
+        "target": "ES2020",
+        "module": "commonjs",
+        "moduleResolution": "node",
+        "outDir": "./dist",
+        "rootDir": "./src",
+        "strict": false,
+        "skipLibCheck": true,
+        "allowJs": true,
+        "resolveJsonModule": true,
+        "esModuleInterop": true,
+        "jsx": "react",
+        "baseUrl": "./src",
+        "paths": {
+            "@database/*": [
+                "database/*"
+            ],
+            "@plugins/*": [
+                "plugins/*"
+            ],
+            "@services/*": [
+                "services/*"
+            ],
+            "@api/*": [
+                "api/*"
+            ],
+            "@libs/*": [
+                "plugins/helpers/*"
+            ],
+            "@strings/*": [
+                "strings/*"
+            ],
+            "@utils/*": [
+                "utils/*"
+            ],
+            "react-native-mmkv": [
+                "shims/react-native-mmkv"
+            ],
+            "expo-sqlite": [
+                "shims/expo-sqlite"
+            ],
+            "@react-native-documents/picker": [
+                "shims/react-native-documents-picker"
+            ],
+            "expo-document-picker": [
+                "shims/expo-document-picker"
+            ],
+            "expo-web-browser": [
+                "shims/expo-web-browser"
+            ],
+            "@env": [
+                "shims/env"
+            ],
+            "@react-native-google-signin/google-signin": [
+                "shims/google-signin"
+            ],
+            "expo-linking": [
+                "shims/expo-linking"
+            ],
+            "react-native-background-actions": [
+                "shims/background-actions"
+            ],
+            "expo-localization": [
+                "shims/expo-localization"
+            ],
+            "expo-notifications": [
+                "shims/expo-notifications"
+            ],
+            "react-native-zip-archive": [
+                "shims/zip-archive"
+            ],
+            "@specs/NativeFile": [
+                "shims/NativeFile"
+            ],
+            "@specs/NativeEpub": [
+                "shims/NativeEpub"
+            ],
+            "@specs/NativeZipArchive": [
+                "shims/zip-archive"
+            ],
+            "@utils/showToast": [
+                "shims/ui"
+            ],
+            "@utils/mmkv/mmkv": [
+                "shims/mmkv"
+            ],
+            "@utils/error": [
+                "shims/error"
+            ],
+            "@utils/compareVersion": [
+                "shims/compareVersion"
+            ],
+            "@utils/Storages": [
+                "shims/Storages"
+            ],
+            "@utils/askForPostNoftificationsPermission": [
+                "shims/askPermissions"
+            ],
+            "@hooks/persisted/useUserAgent": [
+                "shims/userAgent"
+            ],
+            "@hooks/persisted/useSettings": [
+                "shims/useSettings"
+            ],
+            "@hooks/persisted/useUpdates": [
+                "shims/useUpdates"
+            ],
+            "@hooks/persisted/useNovel": [
+                "shims/useNovel"
+            ],
+            "@hooks/persisted/useSelfHost": [
+                "shims/constants"
+            ],
+            "@hooks/persisted/migrations/trackerMigration": [
+                "shims/constants"
+            ]
+        }
+    },
+    "include": [
+        "src/index.ts",
+        "src/global.d.ts",
+        "src/shims/**/*",
+        "src/database/**/*",
+        "src/plugins/**/*",
+        "src/services/**/*",
+        "src/strings/**/*",
+        "src/utils/**/*"
+    ],
+    "exclude": [
+        "node_modules",
+        "**/*.test.ts",
+        "src/screens",
+        "src/components",
+        "src/navigators",
+        "src/theme",
+        "src/hooks"
+    ]
+}
