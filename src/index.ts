@@ -5,6 +5,7 @@ import staticFiles from '@fastify/static';
 import path from 'path';
 /// <reference path="./global.d.ts" />
 import fs from 'fs-extra';
+import sharp from 'sharp';
 
 // Set global variables
 (global as any).__DEV__ = process.env.NODE_ENV !== 'production';
@@ -20,11 +21,17 @@ fastify.register(cors, {
     origin: '*', // Allow all for now (dev)
 });
 
-// Serve Static Files (WebUI later)
-fastify.register(staticFiles, {
-    root: path.join(__dirname, '../../web/dist'),
-    prefix: '/',
-});
+// Serve Static Files (WebUI) - only if folder exists
+const webDistPath = path.join(__dirname, '../../web/dist');
+if (fs.existsSync(webDistPath)) {
+    fastify.register(staticFiles, {
+        root: webDistPath,
+        prefix: '/',
+    });
+    console.log('Serving static WebUI from:', webDistPath);
+} else {
+    console.log('Note: WebUI folder not found at', webDistPath, '- running API only mode');
+}
 
 // Image Proxy with Caching
 import crypto from 'crypto';
@@ -43,11 +50,17 @@ const getImageCacheKey = (url: string): string => {
 };
 
 fastify.get('/api/image-proxy', async (request, reply) => {
-    const { url } = request.query as any;
+    const { url, width } = request.query as any;
     if (!url) return reply.code(400).send("Missing url");
 
+    // Parse width for resizing (optional)
+    const targetWidth = width ? parseInt(width, 10) : undefined;
+
     try {
-        const cacheKey = getImageCacheKey(url);
+        // Include width in cache key for different sizes
+        const widthSuffix = targetWidth ? `_w${targetWidth}` : '';
+        const baseKey = getImageCacheKey(url);
+        const cacheKey = baseKey.replace(/\.([^.]+)$/, `${widthSuffix}.$1`);
         const cachePath = path.join(IMAGE_CACHE_DIR, cacheKey);
 
         // Check cache (7 days)
@@ -76,12 +89,28 @@ fastify.get('/api/image-proxy', async (request, reply) => {
             }
         });
         const arrayBuffer = await response.arrayBuffer();
-        const buffer = Buffer.from(arrayBuffer);
+        let buffer = Buffer.from(arrayBuffer);
+
+        // Resize if width specified (maintain aspect ratio)
+        if (targetWidth && targetWidth > 0 && targetWidth < 2000) {
+            try {
+                const resized: any = await sharp(buffer)
+                    .resize({ width: targetWidth, withoutEnlargement: true })
+                    .jpeg({ quality: 85 })
+                    .toBuffer();
+                buffer = resized;
+            } catch (resizeErr) {
+                console.error('Image resize error:', resizeErr);
+                // Fall back to original if resize fails
+            }
+        }
 
         // Cache to disk
         fs.writeFileSync(cachePath, buffer);
 
-        reply.header("Content-Type", response.headers.get("content-type") || 'image/jpeg');
+        // Use jpeg for resized, otherwise original content type
+        const contentType = targetWidth ? 'image/jpeg' : (response.headers.get("content-type") || 'image/jpeg');
+        reply.header("Content-Type", contentType);
         reply.header("Cache-Control", "public, max-age=604800");
         return reply.send(buffer);
     } catch (e) {
@@ -120,6 +149,7 @@ import updatesRoutes from './api/routes/updates';
 import queueRoutes from './api/routes/queue';
 import statsRoutes from './api/routes/stats';
 import proxyRoutes from './api/routes/proxy';
+import webviewRoutes from './api/routes/webview';
 
 fastify.register(libraryRoutes, { prefix: '/api/library' });
 fastify.register(sourceRoutes, { prefix: '/api/source' });
@@ -132,6 +162,7 @@ fastify.register(updatesRoutes, { prefix: '/api/updates' });
 fastify.register(queueRoutes, { prefix: '/api/queue' });
 fastify.register(statsRoutes, { prefix: '/api/stats' });
 fastify.register(proxyRoutes, { prefix: '/api/proxy' });
+fastify.register(webviewRoutes, { prefix: '/api/webview' });
 
 // Health Check
 fastify.get('/api/health', async () => {

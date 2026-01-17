@@ -1,6 +1,6 @@
 /* eslint-disable no-bitwise */
 import { getUserAgent } from '@hooks/persisted/useUserAgent';
-import { MMKVStorage } from '@utils/mmkv/mmkv';
+import { getSetting, setSetting } from '@database/queries/SettingsQueries';
 import NativeFile from '@specs/NativeFile';
 import { parse as parseProto } from 'protobufjs';
 import { solveCloudflare } from './solver';
@@ -22,16 +22,57 @@ type FetchInit = {
   [x: string]: string | Record<string, string> | undefined | FormData | Headers;
 };
 
-const makeInit = (init?: FetchInit) => {
-  const defaultHeaders = {
+// Current plugin context for per-plugin cookies
+let currentPluginId: string | undefined;
+
+export const setCurrentPluginContext = (pluginId: string | undefined) => {
+  currentPluginId = pluginId;
+};
+
+const makeInit = (init?: FetchInit, pluginId?: string, url?: string) => {
+  // Get User-Agent: prefer per-plugin UA (from WebView), then global setting, then default
+  const effectivePluginId = pluginId || currentPluginId;
+  let userAgent = getUserAgent(); // Start with global setting
+
+  if (effectivePluginId) {
+    const pluginUA = getSetting(`UA_${effectivePluginId}`);
+    if (pluginUA) {
+      userAgent = pluginUA;
+      console.log(`[Fetch] Using per-plugin UA for ${effectivePluginId}`);
+    }
+  }
+
+  // Build Referer from URL origin (critical for Cloudflare)
+  let referer = '';
+  if (url) {
+    try {
+      const urlObj = new URL(url);
+      referer = urlObj.origin + '/';
+    } catch (e) {
+      // Invalid URL, skip referer
+    }
+  }
+
+  // Complete browser-like headers (matches Chrome)
+  const defaultHeaders: Record<string, string> = {
+    'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8',
+    'Accept-Language': 'en-US,en;q=0.9',
+    'Accept-Encoding': 'gzip, deflate, br',
     'Connection': 'keep-alive',
-    'Accept': '*/*',
-    'Accept-Language': '*',
-    'Sec-Fetch-Mode': 'cors',
-    'Accept-Encoding': 'gzip, deflate',
     'Cache-Control': 'max-age=0',
-    'User-Agent': getUserAgent(),
+    'Sec-Fetch-Dest': 'document',
+    'Sec-Fetch-Mode': 'navigate',
+    'Sec-Fetch-Site': 'same-origin',
+    'Sec-Fetch-User': '?1',
+    'Upgrade-Insecure-Requests': '1',
+    'User-Agent': userAgent,
   };
+
+  // Add Referer if we have one
+  if (referer) {
+    defaultHeaders['Referer'] = referer;
+  }
+
   if (init?.headers) {
     if (init.headers instanceof Headers) {
       if (!init.headers.get('User-Agent') && defaultHeaders['User-Agent']) {
@@ -50,8 +91,22 @@ const makeInit = (init?: FetchInit) => {
     };
   }
 
-  // Inject Cookie Helper
-  const cookie = MMKVStorage.getString('COOKIE_HEADER');
+  // Inject Per-Plugin Cookie
+  // Try plugin-specific cookie first, then fall back to global
+  let cookie: string | undefined;
+
+  if (effectivePluginId) {
+    cookie = getSetting(`COOKIE_${effectivePluginId}`);
+    if (cookie) {
+      console.log(`[Fetch] Loaded ${cookie.length} chars of cookie for plugin: ${effectivePluginId}`);
+    }
+  }
+
+  // Fall back to global cookie if no plugin-specific one
+  if (!cookie) {
+    cookie = getSetting('COOKIE_HEADER');
+  }
+
   if (cookie) {
     if (init.headers instanceof Headers) {
       init.headers.set('Cookie', cookie);
@@ -59,6 +114,8 @@ const makeInit = (init?: FetchInit) => {
       // @ts-ignore
       init.headers['Cookie'] = cookie;
     }
+  } else {
+    console.log(`[Fetch] No cookie found for plugin: ${effectivePluginId}`);
   }
 
   return init;
@@ -75,59 +132,89 @@ export class CloudflareError extends Error {
 export const fetchApi = async (
   url: string,
   init?: FetchInit,
+  pluginId?: string,
 ): Promise<Response> => {
-  let finalInit = makeInit(init);
-  // logToFile(`[Fetch] Requesting: ${url}`);
-  let res = await fetch(url, finalInit);
+  const effectivePluginId = pluginId || currentPluginId;
+  let finalInit = makeInit(init, effectivePluginId, url);
 
+  logToFile(`[Fetch] Requesting: ${url} (plugin: ${effectivePluginId || 'none'})`);
+
+  let res: Response;
+  try {
+    res = await fetch(url, finalInit);
+  } catch (e: any) {
+    logToFile(`[Fetch] Network error for ${url}: ${e.message}`);
+    // Return a fake error response rather than throwing
+    return new Response(JSON.stringify({ error: e.message }), {
+      status: 0,
+      statusText: 'Network Error',
+      headers: { 'content-type': 'application/json' }
+    });
+  }
+
+  // Only attempt Cloudflare bypass for specific blocking statuses
   if (res.status === 403 || res.status === 503) {
-    logToFile(`[Fetch] Got ${res.status} from ${url}`);
-    const isCloudflare = res.headers.get('cf-ray') || res.headers.get('server') === 'cloudflare';
-    logToFile(`[Fetch] Is Cloudflare? ${!!isCloudflare} (cf-ray: ${res.headers.get('cf-ray')}, server: ${res.headers.get('server')})`);
+    const cfRay = res.headers.get('cf-ray');
+    const server = res.headers.get('server');
+    const isCloudflareServer = cfRay || server === 'cloudflare';
 
-    if (isCloudflare) {
+    // Check if response body contains Cloudflare challenge indicators
+    let bodyText = '';
+    try {
+      bodyText = await res.clone().text();
+    } catch (e) {
+      // Ignore
+    }
+
+    const hasCloudflareChallenge = bodyText.includes('cf-turnstile') ||
+      bodyText.includes('cf_chl_opt') ||
+      bodyText.includes('Just a moment') ||
+      bodyText.includes('Checking your browser');
+
+    logToFile(`[Fetch] Got ${res.status} from ${url}. CF: ${!!isCloudflareServer}, Challenge: ${hasCloudflareChallenge}`);
+
+    // Only try FlareSolverr if configured AND this looks like a CF challenge
+    const solverUrl = getSetting('FLARESOLVERR_URL');
+
+    if (isCloudflareServer && hasCloudflareChallenge && solverUrl) {
+      logToFile('[Fetch] Attempting FlareSolverr bypass...');
       const solution = await solveCloudflare(url);
-      if (solution && !solution.error) {
-        logToFile('[Fetch] Got solution from FlareSolverr');
 
-        // Update init with new headers for future requests
-        if (finalInit.headers instanceof Headers) {
-          finalInit.headers.set('User-Agent', solution.userAgent);
-          finalInit.headers.set('Cookie', solution.cookie);
-        } else {
-          // @ts-ignore
-          finalInit.headers['User-Agent'] = solution.userAgent;
-          // @ts-ignore
-          finalInit.headers['Cookie'] = solution.cookie;
+      if (solution && !solution.error) {
+        logToFile('[Fetch] FlareSolverr succeeded');
+
+        // Save cookies AND User-Agent for this plugin (per-plugin isolation)
+        if (effectivePluginId) {
+          if (solution.cookie) {
+            setSetting(`COOKIE_${effectivePluginId}`, solution.cookie);
+            logToFile(`[Fetch] Saved cookie for plugin: ${effectivePluginId}`);
+          }
+          if (solution.userAgent) {
+            setSetting(`UA_${effectivePluginId}`, solution.userAgent);
+            logToFile(`[Fetch] Saved UA for plugin: ${effectivePluginId}`);
+          }
         }
 
-        // Return the response we already got from FlareSolverr!
-        // Retrying with fetch might fail again due to TLS fingerprinting,
-        // so using the content we just downloaded is safer and faster.
+        // Return the solved response
         try {
           fs.writeFileSync(path.join(process.cwd(), 'last_response.html'), solution.response);
-        } catch (e) { console.error('Failed to write dump', e); }
+        } catch (e) { /* ignore */ }
 
         return new Response(solution.response, {
           status: 200,
           headers: { 'content-type': 'text/html' }
         });
-
-      } else {
-        // If solution has error, throw it potentially?
-        if (solution?.error) {
-          logToFile(`[Fetch] Solver error: ${solution.error}`);
-          // Throwing here to ensure message reaches user if we can't retry
-          throw new CloudflareError(res.status, url, solution.error);
-        }
+      } else if (solution?.error) {
+        logToFile(`[Fetch] FlareSolverr failed: ${solution.error}`);
       }
     }
-  }
 
-  // If still 403/503 after retry attempt (or no solver), throw error if it looks like Cloudflare
-  if (res.status === 403 || res.status === 503) {
-    if (res.headers.get('cf-ray') || res.headers.get('server') === 'cloudflare') {
-      throw new CloudflareError(res.status, url, 'Bypass failed after retry');
+    // Log but DON'T throw - return original response
+    // The caller (plugin/API) will see the 403/503 and handle appropriately
+    if (isCloudflareServer && hasCloudflareChallenge) {
+      logToFile(`[Fetch] CF challenge detected but no solver - returning ${res.status}`);
+    } else {
+      logToFile(`[Fetch] Non-CF error ${res.status} from ${url}`);
     }
   }
 

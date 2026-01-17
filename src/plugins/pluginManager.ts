@@ -29,10 +29,10 @@ const packages: Record<string, any> = {
   'dayjs': dayjs,
   'urlencode': { encode, decode },
   '@libs/novelStatus': { NovelStatus },
-  '@libs/fetch': { fetchApi, fetchText, fetchProto },
   '@libs/isAbsoluteUrl': { isUrlAbsolute },
   '@libs/filterInputs': { FilterTypes },
   '@libs/defaultCover': { defaultCover },
+  // Note: @libs/fetch is handled specially in initPlugin to bind pluginId
 };
 
 const initPlugin = (pluginId: string, rawCode: string) => {
@@ -43,6 +43,14 @@ const initPlugin = (pluginId: string, rawCode: string) => {
           storage: new Storage(pluginId),
           localStorage: new LocalStorage(pluginId),
           sessionStorage: new SessionStorage(pluginId),
+        };
+      }
+      // Provide pluginId-bound fetch functions for per-plugin cookies
+      if (packageName === '@libs/fetch') {
+        return {
+          fetchApi: (url: string, init?: any) => fetchApi(url, init, pluginId),
+          fetchText: (url: string, init?: any, encoding?: string) => fetchText(url, init, encoding),
+          fetchProto,
         };
       }
       return packages[packageName];

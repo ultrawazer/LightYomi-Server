@@ -1,5 +1,5 @@
 
-import { getMMKVString, setMMKVString } from '@utils/mmkv/mmkv';
+import { getSetting } from '@database/queries/SettingsQueries';
 
 interface FlareSolverrResponse {
     solution: {
@@ -29,7 +29,8 @@ interface FlareSolverrResponse {
 }
 
 export const solveCloudflare = async (url: string): Promise<{ cookie: string; userAgent: string; response: string; error?: string } | null> => {
-    const solverUrl = getMMKVString('FLARESOLVERR_URL')?.replace(/\/$/, "");
+    // Read from SQLite settings (where the WebUI saves it)
+    const solverUrl = getSetting('FLARESOLVERR_URL')?.replace(/\/$/, "");
     if (!solverUrl) {
         return { cookie: '', userAgent: '', response: '', error: 'FlareSolverr URL not configured in Settings > Network' };
     }
@@ -61,8 +62,8 @@ export const solveCloudflare = async (url: string): Promise<{ cookie: string; us
             const userAgent = data.solution.userAgent;
             const body = data.solution.response;
 
-            setMMKVString('COOKIE_HEADER', cookies);
-            setMMKVString('USER_AGENT', userAgent);
+            // NOTE: Don't save here - let fetch.ts save with proper pluginId context
+            // This prevents cross-plugin cookie collision
 
             return { cookie: cookies, userAgent, response: body };
         } else {
